@@ -1,9 +1,17 @@
 name: Release
 
-# Publishes @billyfree/eventstore-client to npm when a version tag is pushed (git tag v0.2.17 && git push origin v0.2.17).
-# Authentication is npm trusted publishing (OIDC): no npm token is stored. It only works once this repo and this exact
-# workflow file name (release.yml) are registered as the package's trusted publisher on npmjs.com.
-# See shine-foundation/engineering-efficiency-faq, docs/npm-trusted-publishing.md. Needs Node 24 (npm >= 11.5.1).
+# Publishes @billyfree/eventstore-client to npm when a version tag is pushed.
+#
+# Publishing uses npm trusted publishing (OIDC): no npm token is stored. It only works once this repo and this exact
+# workflow file name (release.yml) are registered as the package's trusted publisher on npmjs.com, so do not rename
+# the file without updating that setting. Needs Node 24 (npm >= 11.5.1).
+# See shine-foundation/engineering-efficiency-faq, docs/npm-trusted-publishing.md. Same pattern as
+# billysbilling/knex-resource-db (.github/workflows/release.yml).
+#
+# How to release:
+#   1. Bump the version in a PR to master (`npm version <x.y.z> --no-git-tag-version`) and merge it.
+#   2. Tag the merge commit and push the tag: `git tag v0.3.0 <sha> && git push origin v0.3.0`.
+#   The tag must equal the package.json version, the commit must be on master, and the version must not exist on npm.
 
 on:
   push:
@@ -11,6 +19,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -28,6 +40,15 @@ jobs:
           - 2113:2113
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # needed to check that the tagged commit is on master
+      - name: Tagged commit must be on master
+        run: |
+          # Only commits that are already on master (reviewed, merged, CI green) can be released
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/master; then
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on master"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -50,11 +71,21 @@ jobs:
       id-token: write # npm trusted publishing
     steps:
       - uses: actions/checkout@v7
+      # No npm cache in this job: it holds the publish rights, and a cache written by another workflow could poison it.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
           registry-url: https://registry.npmjs.org
+      - name: Check the npm version supports trusted publishing
+        run: |
+          npm -v
+          node -e '
+            const [a, b, c] = process.argv[1].split(".").map(Number)
+            if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) {
+              console.error("npm >= 11.5.1 is required for trusted publishing, found " + process.argv[1])
+              process.exit(1)
+            }
+          ' "$(npm -v)"
       - name: Tag must match package.json version
         run: |
           version="$(node -p "require('./package.json').version")"
