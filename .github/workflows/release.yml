@@ -131,4 +131,5 @@ jobs:
             exit 1
           fi
       - name: Publish the tarball
-        run: npm publish --ignore-scripts pkg/*.tgz
+        # The ./ matters: without it npm reads pkg/<name>.tgz as a GitHub owner/repo shorthand
+        run: npm publish --ignore-scripts ./pkg/*.tgz
