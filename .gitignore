@@ -127,3 +127,6 @@ GitHub.sublime-settings
 
 docs
 lib/dist.js
+
+# IntelliJ per-user state
+.idea/workspace.xml
