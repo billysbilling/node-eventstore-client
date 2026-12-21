@@ -1,0 +1,74 @@
+name: Release
+
+# Publishes @billyfree/eventstore-client to npm when a version tag is pushed (git tag v0.2.17 && git push origin v0.2.17).
+# Authentication is npm trusted publishing (OIDC): no npm token is stored. It only works once this repo and this exact
+# workflow file name (release.yml) are registered as the package's trusted publisher on npmjs.com.
+# See shine-foundation/engineering-efficiency-faq, docs/npm-trusted-publishing.md. Needs Node 24 (npm >= 11.5.1).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      eventstore:
+        image: eventstore/eventstore:release-5.0.11
+        env:
+          EVENTSTORE_RUN_PROJECTIONS: All
+          EVENTSTORE_START_STANDARD_PROJECTIONS: 'True'
+          EVENTSTORE_MEM_DB: 'True'
+        ports:
+          - 1113:1113
+          - 2113:2113
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wait for EventStore
+        run: |
+          for i in $(seq 1 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:2113/ping)" = "200" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "EventStore did not start" && exit 1
+      - run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Tag must match package.json version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${version}" >&2
+            exit 1
+          fi
+      - name: Version must not exist on npm yet
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} is already published" >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm publish
